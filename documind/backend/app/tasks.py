@@ -11,7 +11,22 @@ celery_app = Celery(
     "documind",
     broker=os.getenv("REDIS_URL", "redis://localhost:6379/0"),
 )
+celery_app.conf.update(
+    broker_connection_retry_on_startup=True,
+    # One task at a time keeps a single copy of the embedding model in RAM
+    worker_concurrency=int(os.getenv("CELERY_CONCURRENCY", "1")),
+    worker_prefetch_multiplier=1,
+)
 _model = None
+
+
+def open_pdf(doc):
+    """Open a document's PDF from Postgres (falls back to the old on-disk path)."""
+    if doc.pdf_data:
+        return fitz.open(stream=doc.pdf_data, filetype="pdf")
+    if os.path.isfile(doc.filepath):
+        return fitz.open(doc.filepath)
+    raise FileNotFoundError("PDF data missing, please re-upload this file")
 
 
 def embed(texts):
@@ -59,7 +74,7 @@ def ingest_pdf(doc_id):
         db.commit()
 
         try:
-            with fitz.open(doc.filepath) as pdf:
+            with open_pdf(doc) as pdf:
                 page_count = len(pdf)
                 items = [
                     (page_index + 1, chunk)
